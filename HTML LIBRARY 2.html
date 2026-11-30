@@ -564,7 +564,73 @@ async function reconnectSync(){
     if(perm === 'granted'){ updateSyncUI(); toast('Reconnected.'); }
   }catch(err){ toast('Reconnect failed: ' + err.message); }
 }
+function exportCatalogJson(){
+  if(!items.length){ toast('Nothing in the catalog to export.'); return; }
+  const payload = {
+    app: 'SnippetLibrary',
+    version: 1,
+    libraryId: LIBRARY_ID,
+    exportedAt: new Date().toISOString(),
+    items
+  };
+  const filename = `snippet-library-${LIBRARY_ID}-catalog-${new Date().toISOString().slice(0,10)}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  toast('Exported catalog: ' + filename);
+}
 
+async function importCatalogJson(file){
+  if(!file) return;
+  try{
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const incoming = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : null);
+    if(!incoming){ toast('Invalid catalog JSON format.'); return; }
+
+    let added = 0, updated = 0;
+    for(const raw of incoming){
+      if(!raw || !raw.id) continue;
+      const existing = items.find(x => x.id === raw.id);
+      const merged = {
+        id: raw.id,
+        name: raw.name || '(untitled)',
+        kind: raw.kind || (raw.html ? 'html' : 'note'),
+        tags: Array.isArray(raw.tags) ? raw.tags : [],
+        folderPath: raw.folderPath || '',
+        notes: raw.notes || '',
+        content: raw.content || '',
+        html: raw.html || '',
+        size: raw.size || new Blob([raw.html || raw.content || '']).size,
+        addedAt: raw.addedAt || Date.now(),
+        updatedAt: raw.updatedAt || Date.now(),
+        source: raw.source || 'json-import'
+      };
+      if(!existing || (merged.updatedAt >= (existing.updatedAt || existing.addedAt || 0))){
+        await putItem(merged);
+        if(existing) updated++; else added++;
+      }
+    }
+    items = await loadAll();
+    render();
+    autoSaveToFolder();
+    toast(`Catalog synced: ${added} added, ${updated} updated.`);
+  }catch(err){
+    console.error('JSON import error:', err);
+    toast('Could not read JSON catalog.');
+  }
+}
+
+document.getElementById('json-in').addEventListener('change', e => {
+  importCatalogJson(e.target.files[0]);
+  e.target.value = '';
+});
 function toast(msg){
   let el = document.getElementById('toastEl');
   if(!el){
